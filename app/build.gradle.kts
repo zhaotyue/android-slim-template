@@ -32,10 +32,6 @@ android {
         resValue("string", "app_name", appNameOverride)
     }
 
-    androidResources {
-        localeFilters += listOf("zh", "zh-rCN", "en")
-    }
-
     signingConfigs {
         create("releaseConfig") {
             if (keystoreFile.exists() && keystorePropsFile.exists()) {
