@@ -1,0 +1,120 @@
+name: Build Slim APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: "应用显示名称（例如：随手记）"
+        required: true
+        default: "SlimApp"
+        type: string
+      package_name:
+        description: "应用包名（例如：com.yourname.slimapp）"
+        required: true
+        default: "com.example.slimapp"
+        type: string
+      build_type:
+        description: "构建类型：release（体积小已压缩）或 debug（未压缩）"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
+      icon_path:
+        description: "PNG 图标路径（可留空，自动查找仓库中的 .png 文件）"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve and apply PNG icon
+        shell: bash
+        run: |
+          ICON_SRC="${{ github.event.inputs.icon_path }}"
+
+          if [ -z "$ICON_SRC" ]; then
+            ICON_SRC=$(find . -maxdepth 4 -type f -iname "*.png" \
+              ! -path "./app/build/*" \
+              ! -path "./build/*" \
+              ! -path "./.git/*" \
+              ! -path "./.gradle/*" | sort | head -n 1)
+          fi
+
+          if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
+            echo "错误：仓库中未找到 PNG 文件，请上传 .png 图片或在 icon_path 中指定路径"
+            exit 1
+          fi
+
+          echo "已选定图标: $ICON_SRC"
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            TARGET="app/src/main/res/$dir"
+            mkdir -p "$TARGET"
+            cp "$ICON_SRC" "$TARGET/ic_app_icon.png"
+          done
+
+      - name: Build and collect APKs
+        shell: bash
+        run: |
+          APP_NAME_VAL="${{ github.event.inputs.app_name || 'SlimApp' }}"
+          PKG_NAME_VAL="${{ github.event.inputs.package_name || 'com.example.slimapp' }}"
+          BUILD_TYPE_VAL="${{ github.event.inputs.build_type || 'release' }}"
+
+          if ! [[ "$PKG_NAME_VAL" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
+            echo "错误：包名格式不合法 ($PKG_NAME_VAL)，请使用如 com.example.app 的格式"
+            exit 1
+          fi
+
+          if [ "$BUILD_TYPE_VAL" = "debug" ]; then
+            TASK="assembleDebug"
+            OUT_DIR="app/build/outputs/apk/debug"
+          else
+            TASK="assembleRelease"
+            OUT_DIR="app/build/outputs/apk/release"
+          fi
+
+          if [ ! -f "./gradlew" ]; then
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
+          fi
+          chmod +x ./gradlew
+
+          ./gradlew "$TASK" \
+            -PAPP_NAME="$APP_NAME_VAL" \
+            -PAPP_ID="$PKG_NAME_VAL" \
+            --no-daemon
+
+          SAFE_NAME=$(echo "$APP_NAME_VAL" | tr -cs '[:alnum:]_-' '_')
+          mkdir -p artifacts-out
+          for apk in "$OUT_DIR"/*.apk; do
+            [ -e "$apk" ] || continue
+            BASE=$(basename "$apk")
+            TARGET_APK="artifacts-out/${SAFE_NAME}_${BUILD_TYPE_VAL}_${BASE}"
+            cp "$apk" "$TARGET_APK"
+            ls -lh "$TARGET_APK"
+          done
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-output
+          path: artifacts-out/*.apk
+          if-no-files-found: error
