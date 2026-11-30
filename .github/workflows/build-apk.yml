@@ -112,8 +112,8 @@ jobs:
 
           if [ -z "$ICON_SRC" ]; then
             CANDIDATES=$(find . \
-              \( -path "./.git" -o -path "./.gradle" -o -path "./build" -o -path "./app/build" -o -path "./app/src/main/res/mipmap-*" \) -prune \
-              -o -maxdepth 4 -type f \( \
+              \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" \) -prune \
+              -o -maxdepth 6 -type f \( \
                 -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
               \) -print | sort)
 
@@ -189,9 +189,36 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   return f.read().replace("\r\n", "\n").replace("\r", "\n")
 
+          def scan_lines_outside_block_comment(lines):
+              in_block = False
+              result = []
+              for idx, line in enumerate(lines):
+                  s = line.lstrip()
+                  pos = 0
+                  active_chars = []
+                  while pos < len(line):
+                      if not in_block:
+                          if line[pos:pos+2] == "/*":
+                              in_block = True
+                              pos += 2
+                              continue
+                          if line[pos:pos+2] == "//":
+                              break
+                          active_chars.append(line[pos])
+                          pos += 1
+                      else:
+                          if line[pos:pos+2] == "*/":
+                              in_block = False
+                              pos += 2
+                              continue
+                          pos += 1
+                  result.append((idx, "".join(active_chars), s, in_block))
+              return result
+
           def extract_old_package(content):
-              for line in content.split("\n"):
-                  m = re.match(r"^\s*package\s+([A-Za-z0-9_.]+)\s*(?:;.*|//.*)?$", line)
+              lines = content.split("\n")
+              for _, active, _, _ in scan_lines_outside_block_comment(lines):
+                  m = re.match(r"^\s*package\s+([A-Za-z0-9_.]+)\s*;?\s*$", active)
                   if m:
                       return m.group(1).strip()
               return ""
@@ -216,21 +243,20 @@ jobs:
           def rewrite_content(content, pkg_name, pkg_map, root_old_pkgs):
               pkg_line = f"package {pkg_name}"
               lines = content.split("\n")
+              scanned = scan_lines_outside_block_comment(lines)
               replaced = False
-              for idx, line in enumerate(lines):
-                  if re.match(r"^\s*package\b", line):
+              for idx, active, _, _ in scanned:
+                  if re.match(r"^\s*package\s+[A-Za-z0-9_.]+\s*;?\s*$", active):
                       lines[idx] = pkg_line
                       replaced = True
                       break
               if not replaced:
                   insert_idx = 0
-                  while insert_idx < len(lines) and (
-                      lines[insert_idx].strip() == ""
-                      or lines[insert_idx].lstrip().startswith("//")
-                      or lines[insert_idx].lstrip().startswith("/*")
-                      or lines[insert_idx].lstrip().startswith("*")
-                  ):
-                      insert_idx += 1
+                  for idx, active, s, was_in_block in scanned:
+                      if was_in_block or s == "" or s.startswith("//") or active.strip() == "":
+                          insert_idx = idx + 1
+                      else:
+                          break
                   lines.insert(insert_idx, "")
                   lines.insert(insert_idx + 1, pkg_line)
 
@@ -370,7 +396,7 @@ jobs:
           fi
 
           if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version 8.9 --distribution-type bin
+            gradle wrapper --gradle-version 9.9.2 --distribution-type bin
           fi
           chmod +x ./gradlew
 
