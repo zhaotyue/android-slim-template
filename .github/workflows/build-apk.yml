@@ -44,6 +44,27 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Ensure valid layout file
+        shell: bash
+        run: |
+          mkdir -p app/src/main/res/layout
+          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <TextView
+                  android:id="@+id/tvTitle"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="center"
+                  android:textSize="22sp" />
+
+          </FrameLayout>
+          EOF
+
       - name: Resolve and apply PNG icon
         shell: bash
         run: |
@@ -97,6 +118,7 @@ jobs:
           ./gradlew "$TASK" \
             -PAPP_NAME="$APP_NAME_VAL" \
             -PAPP_ID="$PKG_NAME_VAL" \
+            --rerun-tasks \
             --no-daemon
 
           SAFE_NAME=$(echo "$APP_NAME_VAL" | tr -cs '[:alnum:]_-' '_')
