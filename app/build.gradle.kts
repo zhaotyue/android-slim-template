@@ -1,0 +1,105 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val appIdOverride = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() } ?: "com.example.slimapp"
+val appNameOverride = (findProperty("APP_NAME") as String?)?.takeIf { it.isNotBlank() } ?: "SlimApp"
+
+val keystoreFile = file("${rootDir}/release-keystore.jks")
+val keystorePropsFile = file("${rootDir}/keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        load(keystorePropsFile.inputStream())
+    }
+}
+
+android {
+    namespace = appIdOverride
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = appIdOverride
+        minSdk = 23
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+
+        resValue("string", "app_name", appNameOverride)
+        resourceConfigurations += listOf("zh", "zh-rCN", "en")
+    }
+
+    signingConfigs {
+        create("releaseConfig") {
+            if (keystoreFile.exists() && keystorePropsFile.exists()) {
+                storeFile = keystoreFile
+                storePassword = keystoreProps.getProperty("storePassword", "")
+                keyAlias = keystoreProps.getProperty("keyAlias", "")
+                keyPassword = keystoreProps.getProperty("keyPassword", "")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            val hasReleaseKey = keystoreFile.exists() && keystorePropsFile.exists()
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("releaseConfig")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
+        debug {
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        viewBinding = false
+        buildConfig = false
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/**",
+                "kotlin/**",
+                "**.kotlin_builtins",
+                "**.kotlin_metadata",
+                "DebugProbesKt.bin"
+            )
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.2.0")
+}
