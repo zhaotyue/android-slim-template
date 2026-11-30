@@ -9,6 +9,7 @@ plugins {
 fun sanitizeAppName(raw: String?): String {
     val cleaned = (raw ?: "")
         .replace(Regex("[\\p{Cntrl}]"), " ")
+        .replace(Regex("\\s+"), " ")
         .trim()
     if (cleaned.isEmpty()) return "SlimApp"
     return cleaned
