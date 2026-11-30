@@ -188,12 +188,10 @@ jobs:
               return ""
 
           def derive_sub_parts(old_pkg):
-              if not old_pkg:
+              if not old_pkg or old_pkg == new_pkg:
                   return []
               old_parts = [p for p in old_pkg.split(".") if p]
               new_parts = [p for p in new_pkg.split(".") if p]
-              if old_pkg == new_pkg:
-                  return []
               common = 0
               while common < len(old_parts) and common < len(new_parts) and old_parts[common] == new_parts[common]:
                   common += 1
@@ -264,14 +262,12 @@ jobs:
               chosen_main_src = None
 
           planned_items = []
-          pkg_map = {}
+          old_to_new_counts = {}
 
           if chosen_main_src:
               main_raw = read_normalized(chosen_main_src)
               old_main_pkg = extract_old_package(main_raw)
-              if old_main_pkg and old_main_pkg != new_pkg:
-                  pkg_map[old_main_pkg] = new_pkg
-              planned_items.append((chosen_main_src, target_main, new_pkg, main_raw))
+              planned_items.append((chosen_main_src, target_main, old_main_pkg, new_pkg, main_raw))
           else:
               default_main = f"""package {new_pkg}
 
@@ -289,7 +285,7 @@ jobs:
               }}
           }}
           """.strip() + "\n"
-              planned_items.append((None, target_main, new_pkg, default_main))
+              planned_items.append((None, target_main, "", new_pkg, default_main))
 
           for _, old_kt in kt_files:
               if os.path.basename(old_kt) == "MainActivity.kt":
@@ -300,13 +296,22 @@ jobs:
               dst_dir = os.path.join(target_dir, *sub_parts) if sub_parts else target_dir
               dst_other = os.path.join(dst_dir, os.path.basename(old_kt))
               sub_pkg = build_pkg_name(sub_parts)
-              if old_p and old_p != sub_pkg:
-                  pkg_map[old_p] = sub_pkg
-              planned_items.append((old_kt, dst_other, sub_pkg, raw))
+              planned_items.append((old_kt, dst_other, old_p, sub_pkg, raw))
 
-          keep_targets = {os.path.abspath(dst) for _, dst, _, _ in planned_items}
+          for _, _, old_p, final_p, _ in planned_items:
+              if old_p and old_p != final_p:
+                  old_to_new_counts.setdefault(old_p, set()).add(final_p)
 
-          for _, dst, final_pkg, raw in planned_items:
+          # 仅纳入 1 对 1 明确迁移且不再产生歧义的包映射
+          pkg_map = {
+              old_p: next(iter(targets))
+              for old_p, targets in old_to_new_counts.items()
+              if len(targets) == 1
+          }
+
+          keep_targets = {os.path.abspath(dst) for _, dst, _, _, _ in planned_items}
+
+          for _, dst, _, final_pkg, raw in planned_items:
               os.makedirs(os.path.dirname(dst), exist_ok=True)
               updated = rewrite_content(raw, final_pkg, pkg_map)
               with open(dst, "w", encoding="utf-8", newline="\n") as f:
