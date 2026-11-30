@@ -114,7 +114,7 @@ jobs:
 
           if [ -z "$ICON_SRC" ]; then
             CANDIDATES=$(find . -maxdepth 8 \
-              \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" \) -prune \
+              \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" -o -name "drawable*" \) -prune \
               -o -type f \( \
                 -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
               \) -print | sort)
@@ -126,7 +126,7 @@ jobs:
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
-            echo "错误：未找到可用启动图标文件。自动查找仅匹配 ic_launcher / ic_app_icon / app_icon（支持下划线或连字符，排除 foreground/round/monochrome/background/playstore/adaptive 等图层）；若使用其他文件名或更深目录，请在 icon_path 中填写仓库内相对路径。"
+            echo "错误：未找到可用启动图标文件。自动查找仅匹配 ic_launcher / ic_app_icon / app_icon（支持下划线或连字符，排除 mipmap*/drawable* 与 foreground/round/monochrome/background/playstore/adaptive 等图层）；若使用其他文件名或更深目录，请在 icon_path 中填写仓库内相对路径。"
             exit 1
           fi
 
@@ -180,7 +180,9 @@ jobs:
               "in", "is", "fun", "object", "class", "interface", "val", "var",
               "when", "typealias", "as", "break", "continue", "do", "else",
               "false", "for", "if", "null", "return", "super", "this", "throw",
-              "true", "try", "while"
+              "true", "try", "while",
+              "data", "sealed", "annotation", "companion", "inner", "enum",
+              "suspend", "value"
           }
           parts = pkg.split(".")
           if len(parts) < 2:
@@ -191,7 +193,7 @@ jobs:
                   print(f"错误：包名段不合法 ({seg})，请使用合法包名段", file=sys.stderr)
                   sys.exit(1)
               if seg in forbidden_segments:
-                  print(f"错误：包名段包含关键字 ({seg})，会导致 Kotlin 编译异常", file=sys.stderr)
+                  print(f"错误：包名段包含关键字 ({seg})，会导致 Kotlin 编译或可读性问题", file=sys.stderr)
                   sys.exit(1)
           PYEOF
 
