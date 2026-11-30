@@ -8,6 +8,7 @@ plugins {
 
 val appIdOverride = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() } ?: "com.example.slimapp"
 val appNameOverride = (findProperty("APP_NAME") as String?)?.takeIf { it.isNotBlank() } ?: "SlimApp"
+val abiMode = ((findProperty("ABI_MODE") as String?)?.trim()?.lowercase()) ?: "arm64-v8a"
 
 val keystoreFile = file("${rootDir}/release-keystore.jks")
 val keystorePropsFile = file("${rootDir}/keystore.properties")
@@ -68,7 +69,11 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a")
+            when (abiMode) {
+                "both" -> include("arm64-v8a", "armeabi-v7a")
+                "armeabi-v7a" -> include("armeabi-v7a")
+                else -> include("arm64-v8a")
+            }
             isUniversalApk = false
         }
     }
