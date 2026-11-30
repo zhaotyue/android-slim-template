@@ -65,7 +65,7 @@ jobs:
 
           python3 - << 'PYEOF'
           import os
-          import xml.etree.ElementTree as ET
+          import re
 
           layout_file = "app/src/main/res/layout/activity_main.xml"
           if not os.path.exists(layout_file):
@@ -90,25 +90,21 @@ jobs:
 
           strings_file = "app/src/main/res/values/strings.xml"
           if os.path.isfile(strings_file):
-              try:
-                  ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
-                  tree = ET.parse(strings_file)
-                  root = tree.getroot()
-                  removed = False
-                  for elem in list(root):
-                      if elem.tag.endswith("string") and elem.attrib.get("name") == "app_name":
-                          root.remove(elem)
-                          removed = True
-                  if removed:
-                      if len(root) == 0:
-                          root.text = "\n"
-                          with open(strings_file, "w", encoding="utf-8", newline="\n") as f:
-                              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n')
-                      else:
-                          ET.indent(tree, space="    ")
-                          tree.write(strings_file, encoding="utf-8", xml_declaration=True)
-              except ET.ParseError:
-                  pass
+              with open(strings_file, "r", encoding="utf-8") as f:
+                  s_content = f.read()
+              cleaned_s = re.sub(
+                  r'[ \t]*<string\b[^>]*\bname\s*=\s*["\']app_name["\'][^>]*>.*?</string>[ \t]*\r?\n?',
+                  "",
+                  s_content,
+                  flags=re.DOTALL,
+              )
+              if cleaned_s != s_content:
+                  if re.sub(r"<\?xml[^?]*\?>|<resources\b[^>]*>|</resources>|\s+", "", cleaned_s) == "":
+                      out_xml = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n'
+                  else:
+                      out_xml = cleaned_s
+                  with open(strings_file, "w", encoding="utf-8", newline="\n") as f:
+                      f.write(out_xml)
           PYEOF
 
       - name: Resolve and apply icon
@@ -125,12 +121,12 @@ jobs:
 
             ICON_SRC=$(printf '%s\n' "$CANDIDATES" \
               | grep -iE '(^|/)(ic[-_]launcher|ic[-_]app[-_]icon|app[-_]icon)([_-][a-z0-9]+)?\.(png|jpg|jpeg|webp)$' \
-              | grep -ivE '(^|/)[^/]*[_-](foreground|round|monochrome|background|playstore)\.(png|jpg|jpeg|webp)$' \
+              | grep -ivE '(^|/)[^/]*[_-]?(foreground|round|monochrome|background|playstore|adaptive|small|large)[_-]?[^/]*\.(png|jpg|jpeg|webp)$' \
               | head -n 1 || true)
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
-            echo "错误：未找到可用启动图标文件。自动查找仅匹配 ic_launcher / ic_app_icon / app_icon（支持下划线或连字符，排除 foreground/round/monochrome/background/playstore）；若使用其他文件名或更深目录，请在 icon_path 中填写仓库内相对路径。"
+            echo "错误：未找到可用启动图标文件。自动查找仅匹配 ic_launcher / ic_app_icon / app_icon（支持下划线或连字符，排除 foreground/round/monochrome/background/playstore/adaptive 等图层）；若使用其他文件名或更深目录，请在 icon_path 中填写仓库内相对路径。"
             exit 1
           fi
 
@@ -209,6 +205,8 @@ jobs:
           import sys
 
           java_root, target_dir, new_pkg = sys.argv[1], sys.argv[2], sys.argv[3]
+          ident_pat = r"(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)"
+          import_target_pat = rf"(?:{ident_pat}|\*)(?:\.(?:{ident_pat}|\*))*"
 
           def read_normalized(path):
               with open(path, "r", encoding="utf-8") as f:
@@ -270,7 +268,7 @@ jobs:
           def extract_old_package(content):
               lines = content.split("\n")
               for _, active, _, _ in scan_lines_outside_comments_and_strings(lines):
-                  m = re.match(r"^\s*package\s+([A-Za-z0-9_.]+)\s*;?\s*$", active)
+                  m = re.match(rf"^\s*package\s+({ident_pat}(?:\.{ident_pat})*)\s*;?\s*$", active)
                   if m:
                       return m.group(1).strip()
               return ""
@@ -278,8 +276,8 @@ jobs:
           def derive_sub_parts(old_pkg):
               if not old_pkg or old_pkg == new_pkg:
                   return []
-              old_parts = [p for p in old_pkg.split(".") if p]
-              new_parts = [p for p in new_pkg.split(".") if p]
+              old_parts = [p.strip("`") for p in old_pkg.split(".") if p]
+              new_parts = [p.strip("`") for p in new_pkg.split(".") if p]
               common = 0
               while common < len(old_parts) and common < len(new_parts) and old_parts[common] == new_parts[common]:
                   common += 1
@@ -298,7 +296,7 @@ jobs:
               scanned = scan_lines_outside_comments_and_strings(lines)
               replaced = False
               for idx, active, _, _ in scanned:
-                  if re.match(r"^\s*package\s+[A-Za-z0-9_.]+\s*;?\s*$", active):
+                  if re.match(rf"^\s*package\s+{ident_pat}(?:\.{ident_pat})*\s*;?\s*$", active):
                       lines[idx] = pkg_line
                       replaced = True
                       break
@@ -314,8 +312,9 @@ jobs:
 
               sorted_old = sorted(pkg_map.items(), key=lambda kv: len(kv[0]), reverse=True)
               sorted_roots = sorted(root_old_pkgs, key=len, reverse=True)
+              import_line_re = re.compile(rf"^(\s*import\s+)({import_target_pat})(\s*(?:as\s+{ident_pat})?\s*;?\s*(?://.*)?)$")
               for idx, line in enumerate(lines):
-                  m = re.match(r"^(\s*import\s+)([A-Za-z0-9_.*]+)(\s+(?:as\s+[A-Za-z0-9_]+)?\s*(?://.*)?)$", line)
+                  m = import_line_re.match(line)
                   if m:
                       prefix, imp_target, suffix = m.group(1), m.group(2), m.group(3)
                       matched = False
@@ -452,7 +451,12 @@ jobs:
           fi
 
           if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version 9.9.2 --distribution-type bin
+            if command -v gradle >/dev/null 2>&1; then
+              gradle wrapper --gradle-version 9.9.2 --distribution-type bin
+            else
+              echo "错误：未检测到 ./gradlew 且环境中无 gradle 命令，请确保仓库包含完整的 gradlew 与 gradle/wrapper 配置"
+              exit 1
+            fi
           fi
           chmod +x ./gradlew
 
@@ -472,8 +476,9 @@ jobs:
           import sys
 
           app_name, build_type, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
-          safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", app_name.strip()) or "SlimApp"
+          safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", app_name.strip())
           safe_name = re.sub(r"\s+", "_", safe_name)
+          safe_name = re.sub(r"_+", "_", safe_name).strip("_") or "SlimApp"
 
           for apk in sorted(glob.glob(os.path.join(out_dir, "*.apk"))):
               base = os.path.basename(apk)
