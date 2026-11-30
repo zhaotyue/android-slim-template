@@ -96,24 +96,6 @@ jobs:
                   r'<string\b[^>]*\bname\s*=\s*["\']app_name["\'][^>]*>.*?</string>',
                   flags=re.DOTALL,
               )
-
-              def _remove_app_name_match(m):
-                  start, end = m.start(), m.end()
-                  line_start = s_content.rfind("\n", 0, start) + 1
-                  line_end = s_content.find("\n", end)
-                  has_newline = line_end != -1
-                  if line_end == -1:
-                      line_end = len(s_content)
-                  prefix = s_content[line_start:start]
-                  suffix = s_content[end:line_end]
-                  if re.fullmatch(r"[ \t]*", prefix) and re.fullmatch(r"[ \t]*\r?", suffix):
-                      if has_newline:
-                          return s_content[start:line_end + 1]
-                      return ""
-                  return m.group(0)
-
-              cleaned_s = elem_pat.sub(lambda m: "" if _remove_app_name_match(m) == m.group(0) else "", s_content)
-              # 准确区分独占整行删除与行内元素删除
               parts = []
               last = 0
               for m in elem_pat.finditer(s_content):
@@ -159,7 +141,7 @@ jobs:
 
           if [ -z "$ICON_SRC" ]; then
             CANDIDATES=$(find . -maxdepth 8 \
-              \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" -o -name "drawable*" \) -prune \
+              \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" -o -name "drawable*" -o -path "./.*" \) -prune \
               -o -type f \( \
                 -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
               \) -print | sort)
@@ -262,6 +244,9 @@ jobs:
           java_root, target_dir, new_pkg = sys.argv[1], sys.argv[2], sys.argv[3]
           ident_pat = r"(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)"
           import_target_pat = rf"(?:{ident_pat}|\*)(?:\.(?:{ident_pat}|\*))*"
+          top_decl_re = re.compile(
+              rf"^(?:(?:public|internal|private|protected|open|final|abstract|sealed|data|inner|enum|annotation|value|suspend)\s+)*(?:class|object|interface|fun|val|var)\s+({ident_pat})\b"
+          )
 
           def read_normalized(path):
               with open(path, "r", encoding="utf-8") as f:
@@ -328,6 +313,25 @@ jobs:
                       return m.group(1).strip()
               return ""
 
+          def extract_top_level_symbols(content):
+              symbols = []
+              lines = content.split("\n")
+              brace_depth = 0
+              for _, active, _, _ in scan_lines_outside_comments_and_strings(lines):
+                  stripped = active.strip()
+                  if not stripped:
+                      continue
+                  if brace_depth == 0:
+                      m = top_decl_re.match(stripped)
+                      if m:
+                          symbols.append(m.group(1).strip("`"))
+                  for ch in active:
+                      if ch == "{":
+                          brace_depth += 1
+                      elif ch == "}":
+                          brace_depth = max(0, brace_depth - 1)
+              return symbols
+
           def derive_sub_parts(old_pkg):
               if not old_pkg or old_pkg == new_pkg:
                   return []
@@ -345,19 +349,25 @@ jobs:
                   return f"{new_pkg}." + ".".join(sub_parts)
               return new_pkg
 
-          def rewrite_inline_r_refs(line, root_old_pkgs):
-              if not root_old_pkgs:
+          def rewrite_inline_r_refs(line, pkg_map, root_old_pkgs):
+              if not pkg_map and not root_old_pkgs:
                   return line
               out = []
               pos = 0
               in_single = False
               in_triple = False
+              tpl_brace_stack = []
               while pos < len(line):
                   if in_triple:
                       if line[pos:pos+3] == '"""':
                           out.append('"""')
                           in_triple = False
                           pos += 3
+                          continue
+                      if line[pos:pos+2] == "${":
+                          out.append("${")
+                          tpl_brace_stack.append(1)
+                          pos += 2
                           continue
                       out.append(line[pos])
                       pos += 1
@@ -372,9 +382,26 @@ jobs:
                           in_single = False
                           pos += 1
                           continue
+                      if line[pos:pos+2] == "${":
+                          out.append("${")
+                          tpl_brace_stack.append(1)
+                          pos += 2
+                          continue
                       out.append(line[pos])
                       pos += 1
                       continue
+
+                  if tpl_brace_stack:
+                      if line[pos] == "{":
+                          tpl_brace_stack[-1] += 1
+                      elif line[pos] == "}":
+                          tpl_brace_stack[-1] -= 1
+                          if tpl_brace_stack[-1] == 0:
+                              tpl_brace_stack.pop()
+                              out.append("}")
+                              pos += 1
+                              continue
+
                   if line[pos:pos+3] == '"""':
                       out.append('"""')
                       in_triple = True
@@ -385,23 +412,32 @@ jobs:
                       in_single = True
                       pos += 1
                       continue
-                  if line[pos:pos+2] == "//":
+                  if line[pos:pos+2] == "//" and not tpl_brace_stack:
                       out.append(line[pos:])
                       break
 
                   matched_ref = False
-                  for old_root in sorted(root_old_pkgs, key=len, reverse=True):
-                      prefix_pat = (
-                          r"(?<![A-Za-z0-9_$.])"
-                          + re.escape(old_root)
-                          + r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.R(?=\.[A-Za-z_][A-Za-z0-9_]*)"
-                      )
-                      m = re.match(prefix_pat, line[pos:])
+                  for old_p, mapped_p in sorted(pkg_map.items(), key=lambda kv: len(kv[0]), reverse=True):
+                      r_pat = r"(?<![A-Za-z0-9_$.])" + re.escape(old_p) + r"\.R(?=\.[A-Za-z_][A-Za-z0-9_]*)"
+                      m = re.match(r_pat, line[pos:])
                       if m:
-                          out.append(f"{new_pkg}.R")
+                          out.append(f"{mapped_p}.R")
                           pos += m.end()
                           matched_ref = True
                           break
+                  if not matched_ref:
+                      for old_root in sorted(root_old_pkgs, key=len, reverse=True):
+                          prefix_pat = (
+                              r"(?<![A-Za-z0-9_$.])"
+                              + re.escape(old_root)
+                              + r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.R(?=\.[A-Za-z_][A-Za-z0-9_]*)"
+                          )
+                          m = re.match(prefix_pat, line[pos:])
+                          if m:
+                              out.append(f"{new_pkg}.R")
+                              pos += m.end()
+                              matched_ref = True
+                              break
                   if not matched_ref:
                       out.append(line[pos])
                       pos += 1
@@ -454,7 +490,7 @@ jobs:
                                   lines[idx] = f"{prefix}{new_pkg}.R{suffix}"
                                   break
                   else:
-                      lines[idx] = rewrite_inline_r_refs(line, root_old_pkgs)
+                      lines[idx] = rewrite_inline_r_refs(line, pkg_map, root_old_pkgs)
 
               return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -523,16 +559,27 @@ jobs:
                   freq = old_to_new_counts.setdefault(old_p, {})
                   freq[final_p] = freq.get(final_p, 0) + 1
 
-          pkg_map = {
-              old_p: sorted(
+          pkg_map = {}
+          for old_p, freq in old_to_new_counts.items():
+              if len(freq) > 1:
+                  print(f"提示：旧包 {old_p} 存在多目标分流 {freq}，按主干/高频优先选取主映射")
+              pkg_map[old_p] = sorted(
                   freq.items(),
                   key=lambda item: (1 if item[0] == new_pkg else 0, item[1], item[0]),
                   reverse=True,
               )[0][0]
-              for old_p, freq in old_to_new_counts.items()
-          }
           if pkg_map:
               print("包名映射表：", pkg_map)
+
+          symbol_owners = {}
+          for src, dst, _, final_pkg, raw in planned_items:
+              for sym in extract_top_level_symbols(raw):
+                  key = (final_pkg, sym)
+                  prev_file = symbol_owners.get(key)
+                  cur_label = src or "<default_template>"
+                  if prev_file and prev_file != cur_label:
+                      print(f"警告：包 {final_pkg} 下顶层声明 '{sym}' 在多处出现（先前：{prev_file}，当前：{cur_label}）")
+                  symbol_owners[key] = cur_label
 
           seen_dst = {}
           for src, dst, _, _, _ in planned_items:
@@ -571,8 +618,17 @@ jobs:
         run: |
           APP_NAME_VAL="${INPUT_APP_NAME:-SlimApp}"
           PKG_NAME_VAL="${INPUT_PKG_NAME:-com.example.slimapp}"
-          BUILD_TYPE_VAL="${INPUT_BUILD_TYPE:-release}"
-          RAW_ABI=$(printf '\%s' "${INPUT_ABI:-arm64-v8a}" | tr '[:upper:]' '[:lower:]' | xargs)
+          RAW_BUILD_TYPE=$(printf '%s' "${INPUT_BUILD_TYPE:-release}" | tr '[:upper:]' '[:lower:]' | xargs)
+          if [ "$RAW_BUILD_TYPE" = "debug" ]; then
+            BUILD_TYPE_VAL="debug"
+          else
+            if [ -n "$RAW_BUILD_TYPE" ] && [ "$RAW_BUILD_TYPE" != "release" ]; then
+              echo "提示：未知 build_type ($RAW_BUILD_TYPE)，已归一化为 release"
+            fi
+            BUILD_TYPE_VAL="release"
+          fi
+
+          RAW_ABI=$(printf '%s' "${INPUT_ABI:-arm64-v8a}" | tr '[:upper:]' '[:lower:]' | xargs)
           case "$RAW_ABI" in
             both|armeabi-v7a|arm64-v8a) ABI_VAL="$RAW_ABI" ;;
             *) ABI_VAL="arm64-v8a" ;;
