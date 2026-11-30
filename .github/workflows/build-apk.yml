@@ -56,23 +56,26 @@ jobs:
       - name: Ensure valid layout file
         shell: bash
         run: |
-          mkdir -p app/src/main/res/layout
-          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <FrameLayout
-              xmlns:android="http://schemas.android.com/apk/res/android"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent">
+          LAYOUT_FILE="app/src/main/res/layout/activity_main.xml"
+          if [ ! -f "$LAYOUT_FILE" ]; then
+            mkdir -p "$(dirname "$LAYOUT_FILE")"
+            cat << 'EOF' > "$LAYOUT_FILE"
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
 
-              <TextView
-                  android:id="@+id/tvTitle"
-                  android:layout_width="wrap_content"
-                  android:layout_height="wrap_content"
-                  android:layout_gravity="center"
-                  android:textSize="22sp" />
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:textSize="22sp" />
 
-          </FrameLayout>
-          EOF
+</FrameLayout>
+EOF
+          fi
 
       - name: Resolve and apply PNG icon
         shell: bash
@@ -96,21 +99,72 @@ jobs:
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             TARGET="app/src/main/res/$dir"
             mkdir -p "$TARGET"
+            rm -f "$TARGET"/ic_app_icon.*
             cp "$ICON_SRC" "$TARGET/ic_app_icon.png"
           done
 
-      - name: Build and collect APKs
+      - name: Sync MainActivity package and path
         shell: bash
+        env:
+          INPUT_PKG_NAME: ${{ github.event.inputs.package_name }}
         run: |
-          APP_NAME_VAL="${{ github.event.inputs.app_name || 'SlimApp' }}"
-          PKG_NAME_VAL="${{ github.event.inputs.package_name || 'com.example.slimapp' }}"
-          BUILD_TYPE_VAL="${{ github.event.inputs.build_type || 'release' }}"
-          ABI_VAL="${{ github.event.inputs.abi || 'arm64-v8a' }}"
-
+          PKG_NAME_VAL="${INPUT_PKG_NAME:-com.example.slimapp}"
           if ! [[ "$PKG_NAME_VAL" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
             echo "错误：包名格式不合法 ($PKG_NAME_VAL)，请使用如 com.example.app 的格式"
             exit 1
           fi
+
+          JAVA_ROOT="app/src/main/java"
+          TARGET_DIR="$JAVA_ROOT/${PKG_NAME_VAL//.//}"
+          TARGET_FILE="$TARGET_DIR/MainActivity.kt"
+          EXISTING_FILE=$(find "$JAVA_ROOT" -name "MainActivity.kt" -type f | head -n 1)
+
+          mkdir -p "$TARGET_DIR"
+          if [ -n "$EXISTING_FILE" ] && [ -f "$EXISTING_FILE" ]; then
+            if [ "$EXISTING_FILE" != "$TARGET_FILE" ]; then
+              cp "$EXISTING_FILE" "$TARGET_FILE"
+              rm -f "$EXISTING_FILE"
+            fi
+          else
+            cat << 'EOF' > "$TARGET_FILE"
+package com.example.slimapp
+
+import android.app.Activity
+import android.os.Bundle
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        val titleView = findViewById<TextView>(R.id.tvTitle)
+        titleView.text = getString(R.string.app_name)
+    }
+}
+EOF
+          fi
+
+          if grep -qE '^package[[:space:]]+' "$TARGET_FILE"; then
+            sed -i "s/^package[[:space:]].*/package $PKG_NAME_VAL/" "$TARGET_FILE"
+          else
+            sed -i "1i package $PKG_NAME_VAL\n" "$TARGET_FILE"
+          fi
+
+          find "$JAVA_ROOT" -type d -empty -delete
+
+      - name: Build and collect APKs
+        shell: bash
+        env:
+          INPUT_APP_NAME: ${{ github.event.inputs.app_name }}
+          INPUT_PKG_NAME: ${{ github.event.inputs.package_name }}
+          INPUT_BUILD_TYPE: ${{ github.event.inputs.build_type }}
+          INPUT_ABI: ${{ github.event.inputs.abi }}
+        run: |
+          APP_NAME_VAL="${INPUT_APP_NAME:-SlimApp}"
+          PKG_NAME_VAL="${INPUT_PKG_NAME:-com.example.slimapp}"
+          BUILD_TYPE_VAL="${INPUT_BUILD_TYPE:-release}"
+          ABI_VAL="${INPUT_ABI:-arm64-v8a}"
 
           if [ "$BUILD_TYPE_VAL" = "debug" ]; then
             TASK="assembleDebug"
@@ -129,7 +183,6 @@ jobs:
             -PAPP_NAME="$APP_NAME_VAL" \
             -PAPP_ID="$PKG_NAME_VAL" \
             -PABI_MODE="$ABI_VAL" \
-            --rerun-tasks \
             --no-daemon
 
           SAFE_NAME=$(echo "$APP_NAME_VAL" | tr -cs '[:alnum:]_-' '_')
