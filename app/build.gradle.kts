@@ -13,13 +13,9 @@ fun sanitizeAppName(raw: String?): String {
     if (cleaned.isEmpty()) return "SlimApp"
     return cleaned
         .replace("&", "&amp;")
-        .replace("\"", "&quot;")
-        .replace("'", "\\'")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
-        .replace("@", "\\@")
-        .replace("?", "\\?")
-        .replace("%", "%%")
+        .replace("\"", "&quot;")
 }
 
 val appIdOverride = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() } ?: "com.example.slimapp"
