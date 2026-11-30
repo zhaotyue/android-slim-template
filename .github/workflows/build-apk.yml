@@ -31,7 +31,7 @@ on:
           - armeabi-v7a
           - both
       icon_path:
-        description: "图标路径（可留空，自动查找仓库中的图标文件）"
+        description: "图标路径（可留空，自动查找仓库中的启动图标文件）"
         required: false
         default: ""
         type: string
@@ -53,11 +53,19 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure valid layout file
+      - name: Verify root Gradle files and layout
         shell: bash
         run: |
+          for req in "settings.gradle.kts" "build.gradle.kts" "app/build.gradle.kts"; do
+            if [ ! -f "$req" ]; then
+              echo "错误：缺少根级或模块级构建文件 $req"
+              exit 1
+            fi
+          done
+
           python3 - << 'PYEOF'
           import os
+          import re
 
           layout_file = "app/src/main/res/layout/activity_main.xml"
           if not os.path.exists(layout_file):
@@ -79,6 +87,20 @@ jobs:
           """
               with open(layout_file, "w", encoding="utf-8", newline="\n") as f:
                   f.write(xml_content.strip() + "\n")
+
+          strings_file = "app/src/main/res/values/strings.xml"
+          if os.path.isfile(strings_file):
+              with open(strings_file, "r", encoding="utf-8") as f:
+                  s_content = f.read()
+              cleaned_s = re.sub(
+                  r'\s*<string\b[^>]*\bname\s*=\s*["\']app_name["\'][^>]*>.*?</string>\s*',
+                  "\n",
+                  s_content,
+                  flags=re.DOTALL,
+              )
+              if cleaned_s != s_content:
+                  with open(strings_file, "w", encoding="utf-8", newline="\n") as f:
+                      f.write(cleaned_s.strip() + "\n")
           PYEOF
 
       - name: Resolve and apply icon
@@ -96,11 +118,11 @@ jobs:
               ! -path "./.gradle/*" \
               ! -path "./app/src/main/res/mipmap-*/*" | sort)
 
-            ICON_SRC=$(printf '%s\n' "$CANDIDATES" | grep -iE '(^|/)(ic_launcher|ic_app_icon|app_icon|icon|logo)[^/]*\.(png|jpg|jpeg|webp)$' | head -n 1 || true)
+            ICON_SRC=$(printf '%s\n' "$CANDIDATES" | grep -iE '(^|/)(ic_launcher|ic_app_icon|app_icon)(_[a-z0-9]+)?\.(png|jpg|jpeg|webp)$' | head -n 1 || true)
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
-            echo "错误：未找到匹配图标（需含 ic_launcher/ic_app_icon/app_icon/icon/logo 命名，或在 icon_path 中明确指定路径）"
+            echo "错误：未找到启动图标文件（需为 ic_launcher / ic_app_icon / app_icon 相关命名，或在 icon_path 中明确指定路径）"
             exit 1
           fi
 
@@ -144,13 +166,41 @@ jobs:
           import re
           import sys
 
-          java_root, target_dir, pkg = sys.argv[1], sys.argv[2], sys.argv[3]
+          java_root, target_dir, new_pkg = sys.argv[1], sys.argv[2], sys.argv[3]
+
+          def extract_old_package(src_path):
+              with open(src_path, "r", encoding="utf-8") as f:
+                  content = f.read().replace("\r\n", "\n").replace("\r", "\n")
+              for line in content.split("\n"):
+                  m = re.match(r"^\s*package\s+([A-Za-z0-9_.]+)\s*(?:;.*|//.*)?$", line)
+                  if m:
+                      return m.group(1).strip()
+              return ""
+
+          def derive_sub_parts(src_path):
+              old_pkg = extract_old_package(src_path)
+              if not old_pkg:
+                  return []
+              old_parts = [p for p in old_pkg.split(".") if p]
+              new_parts = [p for p in new_pkg.split(".") if p]
+              # 计算共同前缀长度；若原包名比新包名深，剩余部分视为子包层级
+              common = 0
+              while common < len(old_parts) and common < len(new_parts) and old_parts[common] == new_parts[common]:
+                  common += 1
+              if len(old_parts) > len(new_parts) and common >= len(new_parts):
+                  extra = old_parts[len(new_parts):]
+                  return [p for p in extra if re.match(r"^[a-z][a-z0-9_]*$", p)]
+              if common == len(old_parts):
+                  return []
+              # 当原包名与新包名属于不同前缀时，若原包名超过 2 段，仅取第 2 段之后可能的子包段
+              if len(old_parts) > 2:
+                  return [p for p in old_parts[2:] if re.match(r"^[a-z][a-z0-9_]*$", p)]
+              return []
 
           def build_pkg_name(sub_parts):
-              valid_parts = [p for p in sub_parts if re.match(r"^[a-z][a-z0-9_]*$", p)]
-              if valid_parts:
-                  return f"{pkg}." + ".".join(valid_parts)
-              return pkg
+              if sub_parts:
+                  return f"{new_pkg}." + ".".join(sub_parts)
+              return new_pkg
 
           def rewrite_pkg(src_path, dst_path, pkg_name):
               pkg_line = f"package {pkg_name}"
@@ -178,17 +228,6 @@ jobs:
               with open(dst_path, "w", encoding="utf-8", newline="\n") as f:
                   f.write("\n".join(lines).rstrip("\n") + "\n")
 
-          def find_rel_subpath(full_path):
-              rel_from_root = os.path.relpath(full_path, java_root)
-              parts = rel_from_root.split(os.sep)
-              # 尝试剥离旧包名前缀（若存在至少两段小写包名）
-              idx = 0
-              while idx + 1 < len(parts) and re.match(r"^[a-z][a-z0-9_]*$", parts[idx]):
-                  idx += 1
-              # 若剥离后还剩目录与文件名，取子目录；否则仅文件名
-              sub_parts = parts[idx:-1] if idx < len(parts) - 1 else []
-              return sub_parts, os.path.basename(full_path)
-
           kt_files = []
           if os.path.isdir(java_root):
               for dirpath, _, filenames in os.walk(java_root):
@@ -201,12 +240,12 @@ jobs:
           target_main = os.path.join(target_dir, "MainActivity.kt")
 
           if os.path.isfile(target_main):
-              rewrite_pkg(target_main, target_main, pkg)
+              rewrite_pkg(target_main, target_main, new_pkg)
           elif main_candidates:
               main_candidates.sort(key=lambda x: x[0], reverse=True)
-              rewrite_pkg(main_candidates[0][1], target_main, pkg)
+              rewrite_pkg(main_candidates[0][1], target_main, new_pkg)
           else:
-              default_main = f"""package {pkg}
+              default_main = f"""package {new_pkg}
 
           import android.app.Activity
           import android.os.Bundle
@@ -231,9 +270,9 @@ jobs:
                   if os.path.abspath(old_kt) != os.path.abspath(target_main) and os.path.exists(old_kt):
                       os.remove(old_kt)
                   continue
-              sub_parts, base_fn = find_rel_subpath(old_kt)
+              sub_parts = derive_sub_parts(old_kt)
               dst_dir = os.path.join(target_dir, *sub_parts) if sub_parts else target_dir
-              dst_other = os.path.join(dst_dir, base_fn)
+              dst_other = os.path.join(dst_dir, fn)
               sub_pkg = build_pkg_name(sub_parts)
               if os.path.abspath(old_kt) != os.path.abspath(dst_other):
                   rewrite_pkg(old_kt, dst_other, sub_pkg)
