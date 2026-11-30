@@ -69,6 +69,7 @@ android {
             signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("releaseConfig")
             } else {
+                logger.warn("[SlimApp] 未检测到 release-keystore.jks 或 keystore.properties，release 构建将自动回退使用 debug 签名。")
                 signingConfigs.getByName("debug")
             }
         }
@@ -120,13 +121,6 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-    }
-}
-
-gradle.taskGraph.whenReady {
-    val wantsRelease = allTasks.any { it.name.contains("Release", ignoreCase = true) }
-    if (wantsRelease && !hasReleaseKey) {
-        logger.warn("[SlimApp] 未检测到 release-keystore.jks 或 keystore.properties，release 构建将自动回退使用 debug 签名。")
     }
 }
 
