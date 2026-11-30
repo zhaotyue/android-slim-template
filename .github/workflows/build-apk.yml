@@ -21,6 +21,15 @@ on:
         options:
           - release
           - debug
+      abi:
+        description: "CPU 架构：arm64-v8a（默认，64位主流手机/N1）、armeabi-v7a（32位）、both（两者都打）"
+        required: true
+        default: "arm64-v8a"
+        type: choice
+        options:
+          - arm64-v8a
+          - armeabi-v7a
+          - both
       icon_path:
         description: "PNG 图标路径（可留空，自动查找仓库中的 .png 文件）"
         required: false
@@ -96,6 +105,7 @@ jobs:
           APP_NAME_VAL="${{ github.event.inputs.app_name || 'SlimApp' }}"
           PKG_NAME_VAL="${{ github.event.inputs.package_name || 'com.example.slimapp' }}"
           BUILD_TYPE_VAL="${{ github.event.inputs.build_type || 'release' }}"
+          ABI_VAL="${{ github.event.inputs.abi || 'arm64-v8a' }}"
 
           if ! [[ "$PKG_NAME_VAL" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
             echo "错误：包名格式不合法 ($PKG_NAME_VAL)，请使用如 com.example.app 的格式"
@@ -118,6 +128,7 @@ jobs:
           ./gradlew "$TASK" \
             -PAPP_NAME="$APP_NAME_VAL" \
             -PAPP_ID="$PKG_NAME_VAL" \
+            -PABI_MODE="$ABI_VAL" \
             --rerun-tasks \
             --no-daemon
 
