@@ -60,21 +60,21 @@ jobs:
           if [ ! -f "$LAYOUT_FILE" ]; then
             mkdir -p "$(dirname "$LAYOUT_FILE")"
             cat << 'EOF' > "$LAYOUT_FILE"
-<?xml version="1.0" encoding="utf-8"?>
-<FrameLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
 
-    <TextView
-        android:id="@+id/tvTitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:textSize="22sp" />
+              <TextView
+                  android:id="@+id/tvTitle"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="center"
+                  android:textSize="22sp" />
 
-</FrameLayout>
-EOF
+          </FrameLayout>
+          EOF
           fi
 
       - name: Resolve and apply PNG icon
@@ -127,22 +127,22 @@ EOF
             fi
           else
             cat << 'EOF' > "$TARGET_FILE"
-package com.example.slimapp
+          package com.example.slimapp
 
-import android.app.Activity
-import android.os.Bundle
-import android.widget.TextView
+          import android.app.Activity
+          import android.os.Bundle
+          import android.widget.TextView
 
-class MainActivity : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
 
-        val titleView = findViewById<TextView>(R.id.tvTitle)
-        titleView.text = getString(R.string.app_name)
-    }
-}
-EOF
+                  val titleView = findViewById<TextView>(R.id.tvTitle)
+                  titleView.text = getString(R.string.app_name)
+              }
+          }
+          EOF
           fi
 
           if grep -qE '^package[[:space:]]+' "$TARGET_FILE"; then
