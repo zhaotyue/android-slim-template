@@ -20,12 +20,14 @@ val abiMode = ((findProperty("ABI_MODE") as String?)?.trim()?.lowercase()) ?: "a
 
 val keystoreFile = file("${rootDir}/release-keystore.jks")
 val keystorePropsFile = file("${rootDir}/keystore.properties")
+val hasKeystoreFile = keystoreFile.exists()
+val hasKeystoreProps = keystorePropsFile.exists()
+val hasReleaseKey = hasKeystoreFile && hasKeystoreProps
 val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) {
+    if (hasKeystoreProps) {
         load(keystorePropsFile.inputStream())
     }
 }
-val hasReleaseKey = keystoreFile.exists() && keystorePropsFile.exists()
 
 android {
     namespace = appIdOverride
@@ -63,7 +65,12 @@ android {
             signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("releaseConfig")
             } else {
-                logger.warn("[SlimApp] 未检测到 release-keystore.jks 或 keystore.properties，release 构建将自动回退使用 debug 签名。")
+                val reason = when {
+                    !hasKeystoreFile && !hasKeystoreProps -> "未检测到 release-keystore.jks 与 keystore.properties"
+                    !hasKeystoreFile -> "未检测到 release-keystore.jks"
+                    else -> "未检测到 keystore.properties"
+                }
+                logger.warn("[SlimApp] $reason，release 构建将自动回退使用 debug 签名。")
                 signingConfigs.getByName("debug")
             }
         }
