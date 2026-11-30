@@ -62,6 +62,7 @@ android {
 
     buildTypes {
         release {
+            // 面向极简原生无重反射模板启用 R8 与资源缩减；后续引入反射、序列化或三方库时需同步审视 proguard-rules.pro
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -76,8 +77,13 @@ android {
                     !hasKeystoreFile -> "未检测到 release-keystore.jks"
                     else -> "未检测到 keystore.properties"
                 }
-                logger.warn("[SlimApp] $reason，release 构建将回退使用 debug 签名（非正式发布签名，发布前请配置正式签名）。")
-                signingConfigs.findByName("debug") ?: signingConfigs.maybeCreate("debug")
+                val fallbackDebug = signingConfigs.findByName("debug") ?: signingConfigs.maybeCreate("debug")
+                if (fallbackDebug.storeFile == null) {
+                    logger.warn("[SlimApp] $reason，且当前 debug signingConfig 未配置 storeFile，release 签名回退可能不完整。")
+                } else {
+                    logger.warn("[SlimApp] $reason，release 构建将回退使用 debug 签名（非正式发布签名，发布前请配置正式签名）。")
+                }
+                fallbackDebug
             }
         }
         debug {
@@ -111,6 +117,7 @@ android {
 
     packaging {
         resources {
+            // 极简原生构建剥离 Kotlin 元数据与调试探针以压体积；若引入反射或依赖元数据读取的库，需酌情放宽
             excludes += setOf(
                 "META-INF/AL2.0",
                 "META-INF/LGPL2.1",
