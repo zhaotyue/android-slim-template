@@ -31,7 +31,7 @@ on:
           - armeabi-v7a
           - both
       icon_path:
-        description: "PNG 图标路径（可留空，自动查找仓库中的 .png 文件）"
+        description: "图标路径（可留空，自动查找仓库中的图片文件）"
         required: false
         default: ""
         type: string
@@ -81,36 +81,46 @@ jobs:
                   f.write(xml_content.strip() + "\n")
           PYEOF
 
-      - name: Resolve and apply PNG icon
+      - name: Resolve and apply icon
         shell: bash
         run: |
           ICON_SRC="${{ github.event.inputs.icon_path }}"
 
           if [ -z "$ICON_SRC" ]; then
-            CANDIDATES=$(find . -maxdepth 6 -type f -iname "*.png" \
+            CANDIDATES=$(find . -maxdepth 6 -type f \( \
+              -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
+              \) \
               ! -path "./app/build/*" \
               ! -path "./build/*" \
               ! -path "./.git/*" \
               ! -path "./.gradle/*" \
               ! -path "./app/src/main/res/mipmap-*/*" | sort)
 
-            ICON_SRC=$(echo "$CANDIDATES" | grep -iE '(^|/)(icon|logo|ic_launcher|app_icon)[^/]*\.png$' | head -n 1)
+            ICON_SRC=$(printf '%s\n' "$CANDIDATES" | grep -iE '(^|/)(ic_launcher|ic_app_icon|icon|logo|launcher)[^/]*\.(png|jpg|jpeg|webp)$' | head -n 1 || true)
             if [ -z "$ICON_SRC" ]; then
-              ICON_SRC=$(echo "$CANDIDATES" | head -n 1)
+              ICON_SRC=$(printf '%s\n' "$CANDIDATES" | head -n 1 || true)
             fi
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
-            echo "错误：仓库中未找到 PNG 文件，请上传 .png 图片或在 icon_path 中指定路径"
+            echo "错误：仓库中未找到可用图标文件（支持 png/jpg/jpeg/webp），请检查仓库或 icon_path"
             exit 1
           fi
 
-          echo "已选定图标: $ICON_SRC"
+          EXT="${ICON_SRC##*.}"
+          EXT=$(printf '%s' "$EXT" | tr '[:upper:]' '[:lower:]')
+          case "$EXT" in
+            jpg|jpeg) OUT_NAME="ic_app_icon.jpg" ;;
+            webp) OUT_NAME="ic_app_icon.webp" ;;
+            *) OUT_NAME="ic_app_icon.png" ;;
+          esac
+
+          echo "已选定图标: $ICON_SRC -> $OUT_NAME"
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             TARGET="app/src/main/res/$dir"
             mkdir -p "$TARGET"
             rm -f "$TARGET"/ic_app_icon.*
-            cp "$ICON_SRC" "$TARGET/ic_app_icon.png"
+            cp "$ICON_SRC" "$TARGET/$OUT_NAME"
           done
 
       - name: Sync MainActivity package and path
