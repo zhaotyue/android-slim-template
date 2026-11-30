@@ -30,7 +30,10 @@ android {
         versionName = "1.0.0"
 
         resValue("string", "app_name", appNameOverride)
-        resourceConfigurations += listOf("zh", "zh-rCN", "en")
+    }
+
+    androidResources {
+        localeFilters += listOf("zh", "zh-rCN", "en")
     }
 
     signingConfigs {
@@ -91,7 +94,10 @@ android {
     packaging {
         resources {
             excludes += setOf(
-                "META-INF/**",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/*.version",
+                "META-INF/proguard/*",
                 "kotlin/**",
                 "**.kotlin_builtins",
                 "**.kotlin_metadata",
