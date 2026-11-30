@@ -152,11 +152,11 @@ jobs:
                 low = tolower(base)
                 if (low ~ /^(ic[-_]launcher|ic[-_]app[-_]icon|app[-_]icon)([_-][a-z0-9]+)?\.(png|jpg|jpeg|webp)$/ &&
                     low !~ /(^|[_-])(foreground|round|monochrome|background|playstore|adaptive|small|large)([_-]|\.)/) {
-                  print $0
-                  exit
+                  prio = ($0 ~ /^\.\/app\/src\//) ? 0 : 1
+                  printf "%d\t%s\n", prio, $0
                 }
               }
-            ' || true)
+            ' | sort -k1,1n -k2,2 | head -n 1 | cut -f2- || true)
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
@@ -675,7 +675,8 @@ jobs:
           safe_name = re.sub(r"\s+", "_", safe_name)
           safe_name = re.sub(r"_+", "_", safe_name).strip("_") or "SlimApp"
 
-          for apk in sorted(glob.glob(os.path.join(out_dir, "*.apk"))):
+          apks = sorted(glob.glob(os.path.join(out_dir, "*.apk")))
+          for apk in apks:
               base = os.path.basename(apk)
               abi_tag = ""
               for candidate_abi in ("arm64-v8a", "armeabi-v7a"):
@@ -684,6 +685,8 @@ jobs:
                       break
               if not abi_tag:
                   abi_tag = abi_mode
+                  if len(apks) > 1:
+                      print(f"警告：检测到多份 APK 但文件名未包含具体 ABI 标签，回退使用 {abi_mode} 可能导致命名冲突（当前文件：{base}）")
               if abi_tag not in base:
                   name_part, ext_part = os.path.splitext(base)
                   tagged_base = f"{name_part}-{abi_tag}{ext_part}"
