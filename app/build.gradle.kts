@@ -13,10 +13,10 @@ fun sanitizeAppName(raw: String?): String {
     if (cleaned.isEmpty()) return "SlimApp"
     return cleaned
         .replace("&", "&amp;")
+        .replace("\"", "&quot;")
+        .replace("'", "\\'")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
-        .replace("'", "\\'")
-        .replace("\"", "\\\"")
         .replace("@", "\\@")
         .replace("?", "\\?")
         .replace("%", "%%")
