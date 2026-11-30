@@ -22,7 +22,7 @@ on:
           - release
           - debug
       abi:
-        description: "CPU 架构：arm64-v8a（默认，64位主流手机/N1）、armeabi-v7a（32位）、both（两者都打）"
+        description: "CPU 架构：arm64-v8a（默认，64位主流手机/N1，32位固件可切 armeabi-v7a 或 both）"
         required: true
         default: "arm64-v8a"
         type: choice
@@ -60,21 +60,21 @@ jobs:
           if [ ! -f "$LAYOUT_FILE" ]; then
             mkdir -p "$(dirname "$LAYOUT_FILE")"
             cat << 'EOF' > "$LAYOUT_FILE"
-          <?xml version="1.0" encoding="utf-8"?>
-          <FrameLayout
-              xmlns:android="http://schemas.android.com/apk/res/android"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent">
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
 
-              <TextView
-                  android:id="@+id/tvTitle"
-                  android:layout_width="wrap_content"
-                  android:layout_height="wrap_content"
-                  android:layout_gravity="center"
-                  android:textSize="22sp" />
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:textSize="22sp" />
 
-          </FrameLayout>
-          EOF
+</FrameLayout>
+EOF
           fi
 
       - name: Resolve and apply PNG icon
@@ -83,11 +83,12 @@ jobs:
           ICON_SRC="${{ github.event.inputs.icon_path }}"
 
           if [ -z "$ICON_SRC" ]; then
-            ICON_SRC=$(find . -maxdepth 4 -type f -iname "*.png" \
+            ICON_SRC=$(find . -maxdepth 6 -type f -iname "*.png" \
               ! -path "./app/build/*" \
               ! -path "./build/*" \
               ! -path "./.git/*" \
-              ! -path "./.gradle/*" | sort | head -n 1)
+              ! -path "./.gradle/*" \
+              ! -path "./app/src/main/res/mipmap-*/*" | sort | head -n 1)
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
@@ -126,30 +127,46 @@ jobs:
               rm -f "$EXISTING_FILE"
             fi
           else
-            cat << 'EOF' > "$TARGET_FILE"
-          package com.example.slimapp
+            cat << EOF > "$TARGET_FILE"
+package $PKG_NAME_VAL
 
-          import android.app.Activity
-          import android.os.Bundle
-          import android.widget.TextView
+import android.app.Activity
+import android.os.Bundle
+import android.widget.TextView
 
-          class MainActivity : Activity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  setContentView(R.layout.activity_main)
+class MainActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
 
-                  val titleView = findViewById<TextView>(R.id.tvTitle)
-                  titleView.text = getString(R.string.app_name)
-              }
-          }
-          EOF
+        val titleView = findViewById<TextView>(R.id.tvTitle)
+        titleView.text = getString(R.string.app_name)
+    }
+}
+EOF
           fi
 
-          if grep -qE '^package[[:space:]]+' "$TARGET_FILE"; then
-            sed -i "s/^package[[:space:]].*/package $PKG_NAME_VAL/" "$TARGET_FILE"
-          else
-            sed -i "1i package $PKG_NAME_VAL\n" "$TARGET_FILE"
-          fi
+          python3 - "$TARGET_FILE" "$PKG_NAME_VAL" << 'PYEOF'
+import re
+import sys
+
+path, pkg = sys.argv[1], sys.argv[2]
+with open(path, "r", encoding="utf-8") as f:
+    content = f.read().replace("\r\n", "\n").replace("\r", "\n")
+
+lines = content.split("\n")
+pkg_line = f"package {pkg}"
+
+if lines and re.match(r"^\s*package\b", lines[0]):
+    lines[0] = pkg_line
+elif any(re.match(r"^\s*package\b", line) for line in lines):
+    lines = [re.sub(r"^\s*package\b.*", pkg_line, line, count=1) if re.match(r"^\s*package\b", line) else line for line in lines]
+else:
+    lines = [pkg_line, ""] + lines
+
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write("\n".join(lines).rstrip("\n") + "\n")
+PYEOF
 
           find "$JAVA_ROOT" -type d -empty -delete
 
