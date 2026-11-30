@@ -6,8 +6,19 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+fun sanitizeAppName(raw: String?): String {
+    val cleaned = (raw ?: "")
+        .replace(Regex("[\\p{Cntrl}]"), " ")
+        .trim()
+    if (cleaned.isEmpty()) return "SlimApp"
+    return cleaned
+        .replace("&", "&amp;")
+        .replace("\"", "\\\"")
+        .replace("'", "\\'")
+}
+
 val appIdOverride = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() } ?: "com.example.slimapp"
-val appNameOverride = (findProperty("APP_NAME") as String?)?.takeIf { it.isNotBlank() } ?: "SlimApp"
+val appNameOverride = sanitizeAppName(findProperty("APP_NAME") as String?)
 val abiMode = ((findProperty("ABI_MODE") as String?)?.trim()?.lowercase()) ?: "arm64-v8a"
 
 val keystoreFile = file("${rootDir}/release-keystore.jks")
