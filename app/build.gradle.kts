@@ -71,7 +71,7 @@ android {
                     else -> "未检测到 keystore.properties"
                 }
                 logger.warn("[SlimApp] $reason，release 构建将自动回退使用 debug 签名。")
-                signingConfigs.getByName("debug")
+                signingConfigs.findByName("debug") ?: signingConfigs.getByName("debug")
             }
         }
         debug {
