@@ -56,26 +56,30 @@ jobs:
       - name: Ensure valid layout file
         shell: bash
         run: |
-          LAYOUT_FILE="app/src/main/res/layout/activity_main.xml"
-          if [ ! -f "$LAYOUT_FILE" ]; then
-            mkdir -p "$(dirname "$LAYOUT_FILE")"
-            cat << 'EOF' > "$LAYOUT_FILE"
-<?xml version="1.0" encoding="utf-8"?>
-<FrameLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
+          python3 - << 'PYEOF'
+          import os
 
-    <TextView
-        android:id="@+id/tvTitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:textSize="22sp" />
+          layout_file = "app/src/main/res/layout/activity_main.xml"
+          if not os.path.exists(layout_file):
+              os.makedirs(os.path.dirname(layout_file), exist_ok=True)
+              xml_content = """<?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
 
-</FrameLayout>
-EOF
-          fi
+              <TextView
+                  android:id="@+id/tvTitle"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="center"
+                  android:textSize="22sp" />
+
+          </FrameLayout>
+          """
+              with open(layout_file, "w", encoding="utf-8", newline="\n") as f:
+                  f.write(xml_content.strip() + "\n")
+          PYEOF
 
       - name: Resolve and apply PNG icon
         shell: bash
@@ -126,25 +130,25 @@ EOF
 
           mkdir -p "$TARGET_DIR"
           EXISTING_FILE=$(python3 - "$JAVA_ROOT" "$TARGET_FILE" << 'PYEOF'
-import os
-import sys
+          import os
+          import sys
 
-root, target = sys.argv[1], sys.argv[2]
-matches = []
-if os.path.isdir(root):
-    for dirpath, _, filenames in os.walk(root):
-        for fn in filenames:
-            if fn == "MainActivity.kt":
-                p = os.path.join(dirpath, fn)
-                matches.append((os.path.getmtime(p), p))
+          root, target = sys.argv[1], sys.argv[2]
+          matches = []
+          if os.path.isdir(root):
+              for dirpath, _, filenames in os.walk(root):
+                  for fn in filenames:
+                      if fn == "MainActivity.kt":
+                          p = os.path.join(dirpath, fn)
+                          matches.append((os.path.getmtime(p), p))
 
-if os.path.isfile(target):
-    print(target)
-elif matches:
-    matches.sort(key=lambda x: x[0], reverse=True)
-    print(matches[0][1])
-PYEOF
-)
+          if os.path.isfile(target):
+              print(target)
+          elif matches:
+              matches.sort(key=lambda x: x[0], reverse=True)
+              print(matches[0][1])
+          PYEOF
+          )
 
           if [ -n "$EXISTING_FILE" ] && [ -f "$EXISTING_FILE" ]; then
             if [ "$EXISTING_FILE" != "$TARGET_FILE" ]; then
@@ -152,22 +156,22 @@ PYEOF
             fi
           else
             cat << EOF > "$TARGET_FILE"
-package $PKG_NAME_VAL
+          package $PKG_NAME_VAL
 
-import android.app.Activity
-import android.os.Bundle
-import android.widget.TextView
+          import android.app.Activity
+          import android.os.Bundle
+          import android.widget.TextView
 
-class MainActivity : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
 
-        val titleView = findViewById<TextView>(R.id.tvTitle)
-        titleView.text = getString(R.string.app_name)
-    }
-}
-EOF
+                  val titleView = findViewById<TextView>(R.id.tvTitle)
+                  titleView.text = getString(R.string.app_name)
+              }
+          }
+          EOF
           fi
 
           if [ -d "$JAVA_ROOT" ]; then
@@ -175,26 +179,26 @@ EOF
           fi
 
           python3 - "$TARGET_FILE" "$PKG_NAME_VAL" << 'PYEOF'
-import re
-import sys
+          import re
+          import sys
 
-path, pkg = sys.argv[1], sys.argv[2]
-with open(path, "r", encoding="utf-8") as f:
-    content = f.read().replace("\r\n", "\n").replace("\r", "\n")
+          path, pkg = sys.argv[1], sys.argv[2]
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read().replace("\r\n", "\n").replace("\r", "\n")
 
-lines = content.split("\n")
-pkg_line = f"package {pkg}"
+          lines = content.split("\n")
+          pkg_line = f"package {pkg}"
 
-if lines and re.match(r"^\s*package\b", lines[0]):
-    lines[0] = pkg_line
-elif any(re.match(r"^\s*package\b", line) for line in lines):
-    lines = [re.sub(r"^\s*package\b.*", pkg_line, line, count=1) if re.match(r"^\s*package\b", line) else line for line in lines]
-else:
-    lines = [pkg_line, ""] + lines
+          if lines and re.match(r"^\s*package\b", lines[0]):
+              lines[0] = pkg_line
+          elif any(re.match(r"^\s*package\b", line) for line in lines):
+              lines = [re.sub(r"^\s*package\b.*", pkg_line, line, count=1) if re.match(r"^\s*package\b", line) else line for line in lines]
+          else:
+              lines = [pkg_line, ""] + lines
 
-with open(path, "w", encoding="utf-8", newline="\n") as f:
-    f.write("\n".join(lines).rstrip("\n") + "\n")
-PYEOF
+          with open(path, "w", encoding="utf-8", newline="\n") as f:
+              f.write("\n".join(lines).rstrip("\n") + "\n")
+          PYEOF
 
           if [ -d "$JAVA_ROOT" ]; then
             find "$JAVA_ROOT" -type d -empty -delete
