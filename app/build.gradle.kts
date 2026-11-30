@@ -14,9 +14,15 @@ fun sanitizeAppName(raw: String?): String {
     return cleaned.ifEmpty { "SlimApp" }
 }
 
+fun normalizeAbiMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+    "both" -> "both"
+    "armeabi-v7a" -> "armeabi-v7a"
+    else -> "arm64-v8a"
+}
+
 val appIdOverride = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() } ?: "com.example.slimapp"
 val appNameOverride = sanitizeAppName(findProperty("APP_NAME") as String?)
-val abiMode = ((findProperty("ABI_MODE") as String?)?.trim()?.lowercase()) ?: "arm64-v8a"
+val abiMode = normalizeAbiMode(findProperty("ABI_MODE") as String?)
 
 val keystoreFile = file("${rootDir}/release-keystore.jks")
 val keystorePropsFile = file("${rootDir}/keystore.properties")
