@@ -112,9 +112,9 @@ jobs:
           ICON_SRC="${{ github.event.inputs.icon_path }}"
 
           if [ -z "$ICON_SRC" ]; then
-            CANDIDATES=$(find . \
+            CANDIDATES=$(find . -maxdepth 8 \
               \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" \) -prune \
-              -o -maxdepth 8 -type f \( \
+              -o -type f \( \
                 -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
               \) -print | sort)
 
@@ -374,12 +374,13 @@ jobs:
 
           for _, _, old_p, final_p, _ in planned_items:
               if old_p and old_p != final_p:
-                  old_to_new_counts.setdefault(old_p, set()).add(final_p)
+                  root_old_pkgs.add(old_p)
+                  freq = old_to_new_counts.setdefault(old_p, {})
+                  freq[final_p] = freq.get(final_p, 0) + 1
 
           pkg_map = {
-              old_p: next(iter(targets))
-              for old_p, targets in old_to_new_counts.items()
-              if len(targets) == 1
+              old_p: sorted(freq.items(), key=lambda item: (-item[1], item[0]))[0][0]
+              for old_p, freq in old_to_new_counts.items()
           }
 
           keep_targets = {os.path.abspath(dst) for _, dst, _, _, _ in planned_items}
