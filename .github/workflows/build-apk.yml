@@ -92,12 +92,50 @@ jobs:
           if os.path.isfile(strings_file):
               with open(strings_file, "r", encoding="utf-8") as f:
                   s_content = f.read()
-              cleaned_s = re.sub(
-                  r'[ \t]*<string\b[^>]*\bname\s*=\s*["\']app_name["\'][^>]*>.*?</string>[ \t]*\r?\n?',
-                  "",
-                  s_content,
+              elem_pat = re.compile(
+                  r'<string\b[^>]*\bname\s*=\s*["\']app_name["\'][^>]*>.*?</string>',
                   flags=re.DOTALL,
               )
+
+              def _remove_app_name_match(m):
+                  start, end = m.start(), m.end()
+                  line_start = s_content.rfind("\n", 0, start) + 1
+                  line_end = s_content.find("\n", end)
+                  has_newline = line_end != -1
+                  if line_end == -1:
+                      line_end = len(s_content)
+                  prefix = s_content[line_start:start]
+                  suffix = s_content[end:line_end]
+                  if re.fullmatch(r"[ \t]*", prefix) and re.fullmatch(r"[ \t]*\r?", suffix):
+                      if has_newline:
+                          return s_content[start:line_end + 1]
+                      return ""
+                  return m.group(0)
+
+              cleaned_s = elem_pat.sub(lambda m: "" if _remove_app_name_match(m) == m.group(0) else "", s_content)
+              # 准确区分独占整行删除与行内元素删除
+              parts = []
+              last = 0
+              for m in elem_pat.finditer(s_content):
+                  start, end = m.start(), m.end()
+                  line_start = s_content.rfind("\n", 0, start) + 1
+                  line_end_nl = s_content.find("\n", end)
+                  line_end = len(s_content) if line_end_nl == -1 else line_end_nl
+                  prefix = s_content[line_start:start]
+                  suffix_no_nl = s_content[end:line_end].rstrip("\r")
+                  if re.fullmatch(r"[ \t]*", prefix) and re.fullmatch(r"[ \t]*", suffix_no_nl):
+                      seg_start = line_start
+                      seg_end = line_end + 1 if line_end_nl != -1 else line_end
+                      if seg_start >= last:
+                          parts.append(s_content[last:seg_start])
+                          last = seg_end
+                  else:
+                      if start >= last:
+                          parts.append(s_content[last:start])
+                          last = end
+              parts.append(s_content[last:])
+              cleaned_s = "".join(parts)
+
               if cleaned_s != s_content:
                   inner_check = re.sub(
                       r"<\?xml[^?]*\?>|<resources\b[^>]*>|</resources>|\s+",
@@ -353,7 +391,11 @@ jobs:
 
                   matched_ref = False
                   for old_root in sorted(root_old_pkgs, key=len, reverse=True):
-                      prefix_pat = re.escape(old_root) + r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.R(?=\.[A-Za-z_][A-Za-z0-9_]*)"
+                      prefix_pat = (
+                          r"(?<![A-Za-z0-9_$.])"
+                          + re.escape(old_root)
+                          + r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.R(?=\.[A-Za-z_][A-Za-z0-9_]*)"
+                      )
                       m = re.match(prefix_pat, line[pos:])
                       if m:
                           out.append(f"{new_pkg}.R")
@@ -427,13 +469,10 @@ jobs:
           main_candidates = [item for item in kt_files if os.path.basename(item[1]) == "MainActivity.kt"]
           target_main = os.path.join(target_dir, "MainActivity.kt")
 
-          if os.path.isfile(target_main):
-              chosen_main_src = target_main
-              print(f"MainActivity 选源：采用目标路径已有文件 {chosen_main_src}")
-          elif main_candidates:
-              main_candidates.sort(key=lambda x: x[0], reverse=True)
+          if main_candidates:
+              main_candidates.sort(key=lambda x: (x[0], 1 if os.path.abspath(x[1]) == os.path.abspath(target_main) else 0), reverse=True)
               chosen_main_src = main_candidates[0][1]
-              print(f"MainActivity 选源：采用候选源文件 {chosen_main_src}")
+              print(f"MainActivity 选源：按最新修改时间选定 {chosen_main_src}")
           else:
               chosen_main_src = None
               print(f"MainActivity 选源：未发现现有 MainActivity.kt，将在 {target_main} 生成默认模板")
@@ -485,9 +524,15 @@ jobs:
                   freq[final_p] = freq.get(final_p, 0) + 1
 
           pkg_map = {
-              old_p: sorted(freq.items(), key=lambda item: (-item[1], item[0]))[0][0]
+              old_p: sorted(
+                  freq.items(),
+                  key=lambda item: (1 if item[0] == new_pkg else 0, item[1], item[0]),
+                  reverse=True,
+              )[0][0]
               for old_p, freq in old_to_new_counts.items()
           }
+          if pkg_map:
+              print("包名映射表：", pkg_map)
 
           seen_dst = {}
           for src, dst, _, _, _ in planned_items:
@@ -527,7 +572,7 @@ jobs:
           APP_NAME_VAL="${INPUT_APP_NAME:-SlimApp}"
           PKG_NAME_VAL="${INPUT_PKG_NAME:-com.example.slimapp}"
           BUILD_TYPE_VAL="${INPUT_BUILD_TYPE:-release}"
-          RAW_ABI=$(printf '%s' "${INPUT_ABI:-arm64-v8a}" | tr '[:upper:]' '[:lower:]' | xargs)
+          RAW_ABI=$(printf '\%s' "${INPUT_ABI:-arm64-v8a}" | tr '[:upper:]' '[:lower:]' | xargs)
           case "$RAW_ABI" in
             both|armeabi-v7a|arm64-v8a) ABI_VAL="$RAW_ABI" ;;
             *) ABI_VAL="arm64-v8a" ;;
