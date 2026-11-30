@@ -26,9 +26,6 @@ on:
         required: false
         default: ""
         type: string
-  push:
-    branches:
-      - main
 
 jobs:
   build:
