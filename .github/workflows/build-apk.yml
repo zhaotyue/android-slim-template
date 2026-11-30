@@ -140,12 +140,18 @@ jobs:
               ;;
           esac
 
+          ABS_SRC=$(realpath "$ICON_SRC")
           echo "已选定图标: $ICON_SRC -> $OUT_NAME"
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             TARGET="app/src/main/res/$dir"
             mkdir -p "$TARGET"
+            DST_FILE="$TARGET/$OUT_NAME"
+            ABS_DST=$(realpath -m "$DST_FILE")
+            if [ "$ABS_SRC" = "$ABS_DST" ]; then
+              continue
+            fi
             rm -f "$TARGET"/ic_app_icon.*
-            cp "$ICON_SRC" "$TARGET/$OUT_NAME"
+            cp "$ICON_SRC" "$DST_FILE"
           done
 
       - name: Sync Kotlin sources package and path
@@ -193,8 +199,6 @@ jobs:
                   common += 1
               if len(old_parts) > len(new_parts) and common == len(new_parts):
                   return [p for p in old_parts[len(new_parts):] if re.match(r"^[a-z][a-z0-9_]*$", p)]
-              if common == len(old_parts):
-                  return []
               return []
 
           def build_pkg_name(sub_parts):
@@ -229,6 +233,8 @@ jobs:
                   if m:
                       prefix, imp_target, suffix = m.group(1), m.group(2), m.group(3)
                       for old_p, new_p in sorted_old:
+                          if old_p == new_p:
+                              continue
                           if imp_target == old_p:
                               lines[idx] = f"{prefix}{new_p}{suffix}"
                               break
