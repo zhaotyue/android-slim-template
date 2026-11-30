@@ -15,7 +15,11 @@ fun sanitizeAppName(raw: String?): String {
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
-        .replace("'", "&apos;")
+        .replace("'", "\\'")
+        .replace("\"", "\\\"")
+        .replace("@", "\\@")
+        .replace("?", "\\?")
+        .replace("%", "%%")
 }
 
 val appIdOverride = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() } ?: "com.example.slimapp"
@@ -118,16 +122,6 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-    }
-}
-
-tasks.register("printSigningStatus") {
-    doLast {
-        if (hasReleaseKey) {
-            println("[SlimApp] Release signing: releaseConfig (release-keystore.jks)")
-        } else {
-            println("[SlimApp] Release signing: fallback to debug keystore (no release-keystore.jks / keystore.properties)")
-        }
     }
 }
 
