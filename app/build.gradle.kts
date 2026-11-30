@@ -13,8 +13,9 @@ fun sanitizeAppName(raw: String?): String {
     if (cleaned.isEmpty()) return "SlimApp"
     return cleaned
         .replace("&", "&amp;")
-        .replace("\"", "\\\"")
-        .replace("'", "\\'")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("'", "&apos;")
 }
 
 val appIdOverride = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() } ?: "com.example.slimapp"
@@ -28,6 +29,7 @@ val keystoreProps = Properties().apply {
         load(keystorePropsFile.inputStream())
     }
 }
+val hasReleaseKey = keystoreFile.exists() && keystorePropsFile.exists()
 
 android {
     namespace = appIdOverride
@@ -45,7 +47,7 @@ android {
 
     signingConfigs {
         create("releaseConfig") {
-            if (keystoreFile.exists() && keystorePropsFile.exists()) {
+            if (hasReleaseKey) {
                 storeFile = keystoreFile
                 storePassword = keystoreProps.getProperty("storePassword", "")
                 keyAlias = keystoreProps.getProperty("keyAlias", "")
@@ -62,7 +64,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val hasReleaseKey = keystoreFile.exists() && keystorePropsFile.exists()
             signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("releaseConfig")
             } else {
@@ -117,6 +118,23 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+tasks.register("printSigningStatus") {
+    doLast {
+        if (hasReleaseKey) {
+            println("[SlimApp] Release signing: releaseConfig (release-keystore.jks)")
+        } else {
+            println("[SlimApp] Release signing: fallback to debug keystore (no release-keystore.jks / keystore.properties)")
+        }
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val wantsRelease = allTasks.any { it.name.contains("Release", ignoreCase = true) }
+    if (wantsRelease && !hasReleaseKey) {
+        logger.warn("[SlimApp] 未检测到 release-keystore.jks 或 keystore.properties，release 构建将自动回退使用 debug 签名。")
     }
 }
 
