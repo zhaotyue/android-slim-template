@@ -100,8 +100,13 @@ jobs:
                           root.remove(elem)
                           removed = True
                   if removed:
-                      ET.indent(tree, space="    ")
-                      tree.write(strings_file, encoding="utf-8", xml_declaration=True)
+                      if len(root) == 0:
+                          root.text = "\n"
+                          with open(strings_file, "w", encoding="utf-8", newline="\n") as f:
+                              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n')
+                      else:
+                          ET.indent(tree, space="    ")
+                          tree.write(strings_file, encoding="utf-8", xml_declaration=True)
               except ET.ParseError:
                   pass
           PYEOF
@@ -125,7 +130,7 @@ jobs:
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
-            echo "错误：未找到可用启动图标文件（需为 ic_launcher / ic_app_icon / app_icon 相关命名且非 foreground/round 图层，或在 icon_path 中明确指定路径）"
+            echo "错误：未找到可用启动图标文件。自动查找仅匹配 ic_launcher / ic_app_icon / app_icon（支持下划线或连字符，排除 foreground/round/monochrome/background/playstore）；若使用其他文件名或更深目录，请在 icon_path 中填写仓库内相对路径。"
             exit 1
           fi
 
@@ -170,10 +175,29 @@ jobs:
           INPUT_PKG_NAME: ${{ github.event.inputs.package_name }}
         run: |
           PKG_NAME_VAL="${INPUT_PKG_NAME:-com.example.slimapp}"
-          if ! [[ "$PKG_NAME_VAL" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
-            echo "错误：包名格式不合法 ($PKG_NAME_VAL)，请使用如 com.example.app 的格式"
-            exit 1
-          fi
+          python3 - "$PKG_NAME_VAL" << 'PYEOF'
+          import re
+          import sys
+
+          pkg = sys.argv[1].strip()
+          forbidden_segments = {
+              "in", "is", "fun", "object", "class", "interface", "val", "var",
+              "when", "typealias", "as", "break", "continue", "do", "else",
+              "false", "for", "if", "null", "return", "super", "this", "throw",
+              "true", "try", "while"
+          }
+          parts = pkg.split(".")
+          if len(parts) < 2:
+              print(f"错误：包名格式不合法 ({pkg})，至少需要两级包名（如 com.example.app）", file=sys.stderr)
+              sys.exit(1)
+          for seg in parts:
+              if not re.match(r"^[a-z_][a-zA-Z0-9_]*$", seg):
+                  print(f"错误：包名段不合法 ({seg})，请使用合法包名段", file=sys.stderr)
+                  sys.exit(1)
+              if seg in forbidden_segments:
+                  print(f"错误：包名段包含关键字 ({seg})，会导致 Kotlin 编译异常", file=sys.stderr)
+                  sys.exit(1)
+          PYEOF
 
           JAVA_ROOT="app/src/main/java"
           TARGET_DIR="$JAVA_ROOT/${PKG_NAME_VAL//.//}"
@@ -260,7 +284,7 @@ jobs:
               while common < len(old_parts) and common < len(new_parts) and old_parts[common] == new_parts[common]:
                   common += 1
               if len(old_parts) > len(new_parts) and common == len(new_parts):
-                  return [p for p in old_parts[len(new_parts):] if re.match(r"^[a-z][a-z0-9_]*$", p)]
+                  return [p for p in old_parts[len(new_parts):] if re.match(r"^[a-z_][a-zA-Z0-9_]*$", p)]
               return []
 
           def build_pkg_name(sub_parts):
@@ -289,8 +313,9 @@ jobs:
                   lines.insert(insert_idx + 1, pkg_line)
 
               sorted_old = sorted(pkg_map.items(), key=lambda kv: len(kv[0]), reverse=True)
+              sorted_roots = sorted(root_old_pkgs, key=len, reverse=True)
               for idx, line in enumerate(lines):
-                  m = re.match(r"^(\s*import\s+)([A-Za-z0-9_.*]+)(\s*(?://.*)?)$", line)
+                  m = re.match(r"^(\s*import\s+)([A-Za-z0-9_.*]+)(\s+(?:as\s+[A-Za-z0-9_]+)?\s*(?://.*)?)$", line)
                   if m:
                       prefix, imp_target, suffix = m.group(1), m.group(2), m.group(3)
                       matched = False
@@ -306,8 +331,10 @@ jobs:
                               matched = True
                               break
                       if not matched:
-                          for old_root in sorted(root_old_pkgs, key=len, reverse=True):
-                              if imp_target == f"{old_root}.R":
+                          for old_root in sorted_roots:
+                              if imp_target == f"{old_root}.R" or (
+                                  imp_target.startswith(old_root + ".") and imp_target.endswith(".R")
+                              ):
                                   lines[idx] = f"{prefix}{new_pkg}.R{suffix}"
                                   break
 
