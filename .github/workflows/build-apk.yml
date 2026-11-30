@@ -31,7 +31,7 @@ on:
           - armeabi-v7a
           - both
       icon_path:
-        description: "图标路径（可留空，自动查找仓库中的图片文件）"
+        description: "图标路径（可留空，自动查找仓库中的图标文件）"
         required: false
         default: ""
         type: string
@@ -87,7 +87,7 @@ jobs:
           ICON_SRC="${{ github.event.inputs.icon_path }}"
 
           if [ -z "$ICON_SRC" ]; then
-            CANDIDATES=$(find . -maxdepth 6 -type f \( \
+            CANDIDATES=$(find . -maxdepth 4 -type f \( \
               -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
               \) \
               ! -path "./app/build/*" \
@@ -96,14 +96,14 @@ jobs:
               ! -path "./.gradle/*" \
               ! -path "./app/src/main/res/mipmap-*/*" | sort)
 
-            ICON_SRC=$(printf '%s\n' "$CANDIDATES" | grep -iE '(^|/)(ic_launcher|ic_app_icon|icon|logo|launcher)[^/]*\.(png|jpg|jpeg|webp)$' | head -n 1 || true)
+            ICON_SRC=$(printf '%s\n' "$CANDIDATES" | grep -iE '(^|/)(ic_launcher|ic_app_icon|app_icon|icon|logo)[^/]*\.(png|jpg|jpeg|webp)$' | head -n 1 || true)
             if [ -z "$ICON_SRC" ]; then
-              ICON_SRC=$(printf '%s\n' "$CANDIDATES" | head -n 1 || true)
+              ICON_SRC=$(printf '%s\n' "$CANDIDATES" | grep -E '^\./[^/]+\.(png|jpg|jpeg|webp)$' | head -n 1 || true)
             fi
           fi
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
-            echo "错误：仓库中未找到可用图标文件（支持 png/jpg/jpeg/webp），请检查仓库或 icon_path"
+            echo "错误：未找到可用图标文件（支持 png/jpg/jpeg/webp），请在 icon_path 指定或放置标准图标文件"
             exit 1
           fi
 
@@ -112,7 +112,11 @@ jobs:
           case "$EXT" in
             jpg|jpeg) OUT_NAME="ic_app_icon.jpg" ;;
             webp) OUT_NAME="ic_app_icon.webp" ;;
-            *) OUT_NAME="ic_app_icon.png" ;;
+            png) OUT_NAME="ic_app_icon.png" ;;
+            *)
+              echo "错误：不支持的图标后缀 .$EXT"
+              exit 1
+              ;;
           esac
 
           echo "已选定图标: $ICON_SRC -> $OUT_NAME"
@@ -123,7 +127,7 @@ jobs:
             cp "$ICON_SRC" "$TARGET/$OUT_NAME"
           done
 
-      - name: Sync MainActivity package and path
+      - name: Sync Kotlin sources package and path
         shell: bash
         env:
           INPUT_PKG_NAME: ${{ github.event.inputs.package_name }}
@@ -136,83 +140,99 @@ jobs:
 
           JAVA_ROOT="app/src/main/java"
           TARGET_DIR="$JAVA_ROOT/${PKG_NAME_VAL//.//}"
-          TARGET_FILE="$TARGET_DIR/MainActivity.kt"
-
+          TARGET_MAIN="$TARGET_DIR/MainActivity.kt"
           mkdir -p "$TARGET_DIR"
-          EXISTING_FILE=$(python3 - "$JAVA_ROOT" "$TARGET_FILE" << 'PYEOF'
+
+          python3 - "$JAVA_ROOT" "$TARGET_DIR" "$PKG_NAME_VAL" << 'PYEOF'
           import os
+          import re
+          import shutil
           import sys
 
-          root, target = sys.argv[1], sys.argv[2]
-          matches = []
-          if os.path.isdir(root):
-              for dirpath, _, filenames in os.walk(root):
+          java_root, target_dir, pkg = sys.argv[1], sys.argv[2], sys.argv[3]
+          pkg_line = f"package {pkg}"
+
+          def rewrite_pkg(src_path, dst_path):
+              with open(src_path, "r", encoding="utf-8") as f:
+                  content = f.read().replace("\r\n", "\n").replace("\r", "\n")
+              lines = content.split("\n")
+              replaced = False
+              for idx, line in enumerate(lines):
+                  if re.match(r"^\s*package\b", line):
+                      lines[idx] = pkg_line
+                      replaced = True
+                      break
+              if not replaced:
+                  insert_idx = 0
+                  while insert_idx < len(lines) and (
+                      lines[insert_idx].strip() == ""
+                      or lines[insert_idx].lstrip().startswith("//")
+                      or lines[insert_idx].lstrip().startswith("/*")
+                      or lines[insert_idx].lstrip().startswith("*")
+                  ):
+                      insert_idx += 1
+                  lines.insert(insert_idx, "")
+                  lines.insert(insert_idx + 1, pkg_line)
+              os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+              with open(dst_path, "w", encoding="utf-8", newline="\n") as f:
+                  f.write("\n".join(lines).rstrip("\n") + "\n")
+
+          kt_files = []
+          if os.path.isdir(java_root):
+              for dirpath, _, filenames in os.walk(java_root):
                   for fn in filenames:
-                      if fn == "MainActivity.kt":
-                          p = os.path.join(dirpath, fn)
-                          matches.append((os.path.getmtime(p), p))
+                      if fn.endswith(".kt"):
+                          full_p = os.path.join(dirpath, fn)
+                          kt_files.append((os.path.getmtime(full_p), full_p))
 
-          if os.path.isfile(target):
-              print(target)
-          elif matches:
-              matches.sort(key=lambda x: x[0], reverse=True)
-              print(matches[0][1])
-          PYEOF
-          )
+          main_candidates = [item for item in kt_files if os.path.basename(item[1]) == "MainActivity.kt"]
+          target_main = os.path.join(target_dir, "MainActivity.kt")
 
-          if [ -n "$EXISTING_FILE" ] && [ -f "$EXISTING_FILE" ]; then
-            if [ "$EXISTING_FILE" != "$TARGET_FILE" ]; then
-              cp "$EXISTING_FILE" "$TARGET_FILE"
-            fi
-          else
-            cat << EOF > "$TARGET_FILE"
-          package $PKG_NAME_VAL
+          if os.path.isfile(target_main):
+              rewrite_pkg(target_main, target_main)
+          elif main_candidates:
+              main_candidates.sort(key=lambda x: x[0], reverse=True)
+              rewrite_pkg(main_candidates[0][1], target_main)
+          else:
+              default_main = f"""package {pkg}
 
           import android.app.Activity
           import android.os.Bundle
           import android.widget.TextView
 
-          class MainActivity : Activity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
+          class MainActivity : Activity() {{
+              override fun onCreate(savedInstanceState: Bundle?) {{
                   super.onCreate(savedInstanceState)
                   setContentView(R.layout.activity_main)
 
                   val titleView = findViewById<TextView>(R.id.tvTitle)
                   titleView.text = getString(R.string.app_name)
-              }
-          }
-          EOF
-          fi
+              }}
+          }}
+          """
+              with open(target_main, "w", encoding="utf-8", newline="\n") as f:
+                  f.write(default_main.strip() + "\n")
 
-          if [ -d "$JAVA_ROOT" ]; then
-            find "$JAVA_ROOT" -name "MainActivity.kt" -type f ! -path "$TARGET_FILE" -delete
-          fi
+          for _, old_kt in kt_files:
+              fn = os.path.basename(old_kt)
+              if fn == "MainActivity.kt":
+                  if os.path.abspath(old_kt) != os.path.abspath(target_main) and os.path.exists(old_kt):
+                      os.remove(old_kt)
+                  continue
+              dst_other = os.path.join(target_dir, fn)
+              if os.path.abspath(old_kt) != os.path.abspath(dst_other):
+                  rewrite_pkg(old_kt, dst_other)
+                  if os.path.exists(old_kt):
+                      os.remove(old_kt)
+              else:
+                  rewrite_pkg(dst_other, dst_other)
 
-          python3 - "$TARGET_FILE" "$PKG_NAME_VAL" << 'PYEOF'
-          import re
-          import sys
-
-          path, pkg = sys.argv[1], sys.argv[2]
-          with open(path, "r", encoding="utf-8") as f:
-              content = f.read().replace("\r\n", "\n").replace("\r", "\n")
-
-          lines = content.split("\n")
-          pkg_line = f"package {pkg}"
-
-          if lines and re.match(r"^\s*package\b", lines[0]):
-              lines[0] = pkg_line
-          elif any(re.match(r"^\s*package\b", line) for line in lines):
-              lines = [re.sub(r"^\s*package\b.*", pkg_line, line, count=1) if re.match(r"^\s*package\b", line) else line for line in lines]
-          else:
-              lines = [pkg_line, ""] + lines
-
-          with open(path, "w", encoding="utf-8", newline="\n") as f:
-              f.write("\n".join(lines).rstrip("\n") + "\n")
+          for dirpath, dirnames, filenames in os.walk(java_root, topdown=False):
+              if dirpath == java_root:
+                  continue
+              if not os.listdir(dirpath):
+                  os.rmdir(dirpath)
           PYEOF
-
-          if [ -d "$JAVA_ROOT" ]; then
-            find "$JAVA_ROOT" -type d -empty -delete
-          fi
 
       - name: Build and collect APKs
         shell: bash
