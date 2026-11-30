@@ -65,7 +65,7 @@ jobs:
 
           python3 - << 'PYEOF'
           import os
-          import re
+          import xml.etree.ElementTree as ET
 
           layout_file = "app/src/main/res/layout/activity_main.xml"
           if not os.path.exists(layout_file):
@@ -90,19 +90,20 @@ jobs:
 
           strings_file = "app/src/main/res/values/strings.xml"
           if os.path.isfile(strings_file):
-              with open(strings_file, "r", encoding="utf-8") as f:
-                  s_content = f.read()
-              cleaned_s = re.sub(
-                  r'\s*<string\b[^>]*\bname\s*=\s*["\']app_name["\'][^>]*>.*?</string>\s*',
-                  "\n",
-                  s_content,
-                  flags=re.DOTALL,
-              )
-              if cleaned_s != s_content:
-                  stripped = cleaned_s.strip()
-                  out_xml = f"{stripped}\n" if stripped else "<resources>\n</resources>\n"
-                  with open(strings_file, "w", encoding="utf-8", newline="\n") as f:
-                      f.write(out_xml)
+              try:
+                  ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+                  tree = ET.parse(strings_file)
+                  root = tree.getroot()
+                  removed = False
+                  for elem in list(root):
+                      if elem.tag.endswith("string") and elem.attrib.get("name") == "app_name":
+                          root.remove(elem)
+                          removed = True
+                  if removed:
+                      ET.indent(tree, space="    ")
+                      tree.write(strings_file, encoding="utf-8", xml_declaration=True)
+              except ET.ParseError:
+                  pass
           PYEOF
 
       - name: Resolve and apply icon
@@ -113,13 +114,13 @@ jobs:
           if [ -z "$ICON_SRC" ]; then
             CANDIDATES=$(find . \
               \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" \) -prune \
-              -o -maxdepth 6 -type f \( \
+              -o -maxdepth 8 -type f \( \
                 -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
               \) -print | sort)
 
             ICON_SRC=$(printf '%s\n' "$CANDIDATES" \
-              | grep -iE '(^|/)(ic_launcher|ic_app_icon|app_icon)(_[a-z0-9]+)?\.(png|jpg|jpeg|webp)$' \
-              | grep -ivE '(^|/)[^/]*_(foreground|round|monochrome|background|playstore)\.(png|jpg|jpeg|webp)$' \
+              | grep -iE '(^|/)(ic[-_]launcher|ic[-_]app[-_]icon|app[-_]icon)([_-][a-z0-9]+)?\.(png|jpg|jpeg|webp)$' \
+              | grep -ivE '(^|/)[^/]*[_-](foreground|round|monochrome|background|playstore)\.(png|jpg|jpeg|webp)$' \
               | head -n 1 || true)
           fi
 
@@ -189,35 +190,62 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   return f.read().replace("\r\n", "\n").replace("\r", "\n")
 
-          def scan_lines_outside_block_comment(lines):
+          def scan_lines_outside_comments_and_strings(lines):
               in_block = False
+              in_triple_quote = False
               result = []
               for idx, line in enumerate(lines):
                   s = line.lstrip()
                   pos = 0
                   active_chars = []
+                  in_single_quote = False
                   while pos < len(line):
-                      if not in_block:
-                          if line[pos:pos+2] == "/*":
-                              in_block = True
-                              pos += 2
+                      if in_triple_quote:
+                          if line[pos:pos+3] == '"""':
+                              in_triple_quote = False
+                              pos += 3
                               continue
-                          if line[pos:pos+2] == "//":
-                              break
-                          active_chars.append(line[pos])
                           pos += 1
-                      else:
+                          continue
+                      if in_block:
                           if line[pos:pos+2] == "*/":
                               in_block = False
                               pos += 2
                               continue
                           pos += 1
-                  result.append((idx, "".join(active_chars), s, in_block))
+                          continue
+                      if in_single_quote:
+                          if line[pos] == "\\" and pos + 1 < len(line):
+                              pos += 2
+                              continue
+                          if line[pos] == '"':
+                              in_single_quote = False
+                          pos += 1
+                          continue
+
+                      if line[pos:pos+3] == '"""':
+                          in_triple_quote = True
+                          pos += 3
+                          continue
+                      if line[pos:pos+2] == "/*":
+                          in_block = True
+                          pos += 2
+                          continue
+                      if line[pos:pos+2] == "//":
+                          break
+                      if line[pos] == '"':
+                          in_single_quote = True
+                          pos += 1
+                          continue
+                      active_chars.append(line[pos])
+                      pos += 1
+
+                  result.append((idx, "".join(active_chars), s, in_block or in_triple_quote))
               return result
 
           def extract_old_package(content):
               lines = content.split("\n")
-              for _, active, _, _ in scan_lines_outside_block_comment(lines):
+              for _, active, _, _ in scan_lines_outside_comments_and_strings(lines):
                   m = re.match(r"^\s*package\s+([A-Za-z0-9_.]+)\s*;?\s*$", active)
                   if m:
                       return m.group(1).strip()
@@ -243,7 +271,7 @@ jobs:
           def rewrite_content(content, pkg_name, pkg_map, root_old_pkgs):
               pkg_line = f"package {pkg_name}"
               lines = content.split("\n")
-              scanned = scan_lines_outside_block_comment(lines)
+              scanned = scan_lines_outside_comments_and_strings(lines)
               replaced = False
               for idx, active, _, _ in scanned:
                   if re.match(r"^\s*package\s+[A-Za-z0-9_.]+\s*;?\s*$", active):
@@ -406,6 +434,7 @@ jobs:
             -PABI_MODE="$ABI_VAL" \
             --no-daemon
 
+          rm -rf artifacts-out
           mkdir -p artifacts-out
           python3 - "$APP_NAME_VAL" "$BUILD_TYPE_VAL" "$OUT_DIR" << 'PYEOF'
           import glob
